@@ -330,6 +330,26 @@ test("the launch: wrapped when the layer applies, refused (never unwrapped) when
   assert.deepEqual(cleaned, [auto.id], "its folder goes with the card");
 });
 
+test("terminal launch grants only gateway socket addresses issued to this card", async (t) => {
+  const w = await world(t);
+  const prepared = (environment) => ({ environment, args: [], cleanup() {} });
+  const browser = { prepareLaunch: () => prepared({ CANVASTTY_AGENT_BROWSER_ADDRESS: "/fixture/browser.sock", CANVASTTY_OTHER_ADDRESS: "/fixture/not-granted.sock" }) };
+  const runtime = { prepareLaunch: () => prepared({ CANVASTTY_RUNTIME_ADDRESS: "/fixture/runtime.sock" }), currentStatus: () => null };
+  const terminals = new TerminalManager(() => {}, availableRegistry(), browser, runtime, true, fakeSpawner([]));
+  t.after(() => terminals.shutdown());
+  terminals.configureOrchestration({ isEnabled: true, prepareLaunch: () => prepared({ CANVASTTY_ORCHESTRATION_ADDRESS: "/fixture/orchestrator.sock" }) });
+  terminals.setControlConnection({ connectionPath: "/fixture/connection.json", cliPath: "/fixture/control", socketEndpoint: () => "/fixture/control.sock" });
+  const seen = [];
+  terminals.configureIsolation({ containment: () => true, decide: ({ profile }) => ({ apply: true, profile }),
+    wrap: (launch) => { seen.push(launch); return { ...launch, cleanup() {} }; } });
+  const card = (role) => terminals.create({ provider: "codex", profile: "auto", cwd: w.project, position: at, role });
+  card("orchestrator"); card("agent");
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].env.CANVASTTY_OTHER_ADDRESS, "/fixture/not-granted.sock");
+  assert.deepEqual(seen[0].gatewaySockets, ["/fixture/browser.sock", "/fixture/runtime.sock", "/fixture/orchestrator.sock", "/fixture/control.sock"]);
+  assert.deepEqual(seen[1].gatewaySockets, ["/fixture/browser.sock", "/fixture/runtime.sock"]);
+});
+
 test("without a layer a subagent runs in normal (it asks) and the card says why", async (t) => {
   const w = await world(t);
   const calls = [];

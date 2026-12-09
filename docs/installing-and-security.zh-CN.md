@@ -87,7 +87,7 @@ gh variable set SPARKLE_PUBLIC_ED_KEY --repo howdeploy/CanvasTTY \
 - **启动模式**：自动（默认）、手动、接受编辑、计划、绕过，仅在 CLI 支持时提供。绕过由用户按 CLI 确认，在主进程中检查，绝不交给子智能体，并且仍受下列已启用防护层约束。
 - **基础保护**（hooks）启用后为有 hooks 的智能体拒绝提权、`curl | sh`、磁盘命令以及项目外的写入；它检查命令，不是沙箱。
 - **委派规则**：子智能体的权限不超过其编排者（绝不为 YOLO），只在项目文件夹内工作，并受用户设定的深度和数量限制；智能体无法更改设置、防护、配置档或隔离。
-- **智能体隔离**（macOS 使用 sandbox-exec，Linux 使用 bubblewrap）：启用后只能写入项目、自身临时目录和其 CLI 的目录；密钥和令牌不可读；其他进程、应用和守护进程不可达；无法建立时拒绝启动。网络不受限制；Windows 暂无此层，开启隔离时子智能体在那里以手动模式运行。详见 [agent-orchestration.md](agent-orchestration.md)。
+- **智能体隔离**（macOS 使用 sandbox-exec，Linux 使用 bubblewrap）：启用后只能写入项目、自身临时目录和其 CLI 的目录；密钥和令牌不可读；macOS 限制访问其他进程、应用和外部 Unix 套接字。Linux 隐藏 `/run`、`/var/run` 及用户的 `XDG_RUNTIME_DIR`（包括随后启动的服务），并屏蔽已配置的 SSH、Docker 和 Podman 文件套接字。在隐藏目录中只重新开放本次启动所需的 CanvasTTY 网关套接字。此挂载策略不覆盖其他非标准路径、抽象 Unix 套接字或远程守护进程。网络不受限制；Windows 暂无此层，开启隔离时子智能体在那里以手动模式运行。详见 [agent-orchestration.md](agent-orchestration.md)。
 
 **Git 审计。** 隔离的智能体会话结束、被关闭或在退出后恢复时，CanvasTTY 会检查其文件夹下 git 目录发生变化的仓库。如果 git 现在会在隔离外运行某些东西（`core.hooksPath`、filter 或 diff 驱动、`fsmonitor`、hook 文件、`info/attributes`），会出现一条列出具体变化的通知；**Neutralize** 删除这些键并停用这些文件，**Keep as is** 保持不变。它不会撤销项目内的其他文件改动。
 

@@ -871,7 +871,7 @@ async function initializeServices(ipc: IpcRegistrar): Promise<void> {
       const connection = await gateway.start();
       // Orchestrator sessions get a connection of their own (grantSession), never the app-wide descriptor.
       terminalManager.setControlConnection({ connectionPath: connection, cliPath: agentControlCliPath,
-        grant: (sessionId) => gateway.grantSession(sessionId) });
+        grant: (sessionId) => gateway.grantSession(sessionId), socketEndpoint: () => gateway.socketEndpoint });
       console.log(`CANVASTTY_AGENT_CONTROL_READY ${connection}`);
     } catch {
       if (agentControl === gateway) agentControl = null;

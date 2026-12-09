@@ -1,5 +1,6 @@
 import { dirname, join } from "node:path";
 import type { IsolationPaths } from "./isolationPaths.ts";
+import { linuxRuntimeMounts, type LinuxPathKind, type LinuxSocketPolicy } from "./linuxRuntimeSockets.ts";
 
 /** The project's own git hooks folder. */
 export function projectHooks(cwd: string): string {
@@ -13,17 +14,14 @@ function within(path: string, folder: string): boolean {
 /**
  * The bubblewrap arguments of one isolated agent on Linux: the whole file system read-only, the project, this
  * launch's temporary folder and the CLI's own folders writable, an empty tmpfs over every folder it must not read (and
- * /dev/null over such files), its own PID namespace (it cannot signal the person's processes) and the person's user
- * runtime folder hidden (the systemd user manager, D-Bus session bus, SSH agent and Podman sockets live there).
- *
- * Linux cannot filter which Unix sockets a process connects to, so a socket outside those hidden folders (a system
- * Docker socket the person's account may use) stays reachable; docs/installing-and-security.md says so. `exists`
- * decides what is bound: bubblewrap refuses to bind a missing path.
+ * /dev/null over such files), its own PID namespace, and final masks over system and user runtime socket directories.
+ * These mounts are not a system-wide Unix socket filter; see docs/installing-and-security.md.
  */
 export function bubblewrapArguments(
   paths: IsolationPaths,
-  launch: { command: string; args: readonly string[]; cwd: string; runtimeDir?: string },
-  exists: (path: string) => "file" | "directory" | null
+  launch: { command: string; args: readonly string[]; cwd: string; runtimeDir?: string; sockets?: LinuxSocketPolicy },
+  exists: (path: string) => LinuxPathKind,
+  canonical: (path: string) => string = (path) => path
 ): string[] {
   const args = [
     "--die-with-parent",
@@ -82,17 +80,14 @@ export function bubblewrapArguments(
     else if (exists(info) === "directory") args.push("--ro-bind", info, info);
     else if (!exists(info)) args.push("--tmpfs", info);
   }
-  if (launch.runtimeDir && exists(launch.runtimeDir) === "directory") args.push("--tmpfs", launch.runtimeDir);
-  // CanvasTTY's gateway sockets may sit in the hidden runtime folder or in /tmp; bind their folders back.
-  for (const path of paths.socketFolders) {
-    if (exists(path) === "directory" && !seen.has(path)) args.push("--bind", path, path);
-  }
+  // Last: no earlier bind (including the project) may re-expose a runtime directory. A gateway gets its socket only.
+  args.push(...linuxRuntimeMounts(launch.sockets ?? { launchEnv: launch.runtimeDir ? { XDG_RUNTIME_DIR: launch.runtimeDir } : {} }, exists, canonical));
   args.push("--chdir", launch.cwd, "--", launch.command, ...launch.args);
   return args;
 }
 
 /** A missing `path` whose nearest existing ancestor is one of the writable folders (or inside one). */
-export function creatableInside(path: string, writable: readonly string[], exists: (path: string) => "file" | "directory" | null): boolean {
+export function creatableInside(path: string, writable: readonly string[], exists: (path: string) => LinuxPathKind): boolean {
   let current = dirname(path);
   for (let i = 0; i < 128 && !exists(current); i++) {
     const parent = dirname(current);

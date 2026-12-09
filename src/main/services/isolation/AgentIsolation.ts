@@ -9,6 +9,7 @@ import { isolationPaths } from "./isolationPaths.ts";
 import { seatbeltProfile } from "./seatbelt.ts";
 import { bubblewrapArguments, projectHooks } from "./bubblewrap.ts";
 import { LinuxHostPaths } from "./linuxHostPaths.ts";
+import type { LinuxPathKind } from "./linuxRuntimeSockets.ts";
 
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 /** The prefix of a launch's own folder (its profile and TMPDIR) in the temporary folder. */
@@ -19,7 +20,7 @@ export const ISOLATION_ENV = "CANVASTTY_ISOLATION";
 export const BUBBLEWRAP_USERNS_DOCS = "docs/installing-and-security.md#linux-when-bubblewrap-cannot-start";
 /** A failed bubblewrap check is repeated after this long, so allowing it takes effect without a restart. */
 const BUBBLEWRAP_PROBE_RETRY_MS = 60_000;
-export const ISOLATION_NOTE = "CanvasTTY agent isolation: files can be written only inside the project folder, $TMPDIR and this CLI's own folders; SSH/cloud keys, other agents' credentials and CanvasTTY's tokens cannot be read; other processes, apps and daemons are out of reach. \"Operation not permitted\" outside that is this rule: do the work inside the project, or tell the person what you need.";
+export const ISOLATION_NOTE = "CanvasTTY agent isolation: files can be written only inside the project folder, $TMPDIR and this CLI's own folders; SSH/cloud keys, other agents' credentials and CanvasTTY's tokens cannot be read; on Linux, system/user runtime socket directories are hidden, but not every local service or network endpoint. \"Operation not permitted\" outside that is this rule: do the work inside the project, or tell the person what you need.";
 
 export interface AgentIsolationOptions {
   /** CanvasTTY's userData folder (its private data is never readable inside the layer). */
@@ -75,6 +76,8 @@ export interface IsolationLaunch {
   env: Record<string, string>;
   /** Folders under CanvasTTY's private data this launch was handed (its control grant, its account home). */
   grantedPrivate?: readonly string[];
+  /** Local socket paths issued by the trusted launch coordinators, not inherited environment variables. */
+  gatewaySockets?: readonly string[];
   /** The launch profile: in plan the project is not writable. */
   profile?: LaunchProfile;
 }
@@ -208,10 +211,20 @@ export class AgentIsolation {
       // bubblewrap mounts only what exists: the CLI's own missing folders are created and a missing protected file
       // gets a placeholder first (LinuxHostPaths), both undone by cleanup().
       releaseHostPaths = this.linuxHostPaths.prepare(paths);
-      const kind = (path: string): "file" | "directory" | null => {
-        try { const stat = statSync(path); return stat.isDirectory() ? "directory" : stat.isFile() ? "file" : null; } catch { return null; }
+      const kind = (path: string): LinuxPathKind => {
+        try {
+          const stat = statSync(path);
+          return stat.isDirectory() ? "directory" : stat.isFile() ? "file" : stat.isSocket() ? "socket" : "other";
+        } catch (error) {
+          if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+          throw error;
+        }
       };
-      const args = bubblewrapArguments(paths, { command: launch.command, args: launch.args, cwd, ...(launch.env.XDG_RUNTIME_DIR ? { runtimeDir: launch.env.XDG_RUNTIME_DIR } : {}) }, kind);
+      const args = bubblewrapArguments(paths, { command: launch.command, args: launch.args, cwd, sockets: {
+        requireSystemRuntime: process.platform === "linux", hostEnv: this.hostEnvironment, launchEnv: launch.env,
+        sessionTemp: temp, gatewaySockets: launch.gatewaySockets ?? [],
+        persistentPaths: [cwd, ...paths.writable.filter((path) => path !== temp), ...paths.writableFiles, ...paths.readableAgain]
+      } }, kind, (path) => realpathSync.native(path));
       const hooks = projectHooks(cwd);
       const mountPoint = kind(dirname(hooks)) === null && args.includes(hooks);
       return {

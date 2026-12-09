@@ -179,6 +179,8 @@ export class AgentControlGateway {
 
   constructor(options: AgentControlGatewayOptions) { this.options = options; }
 
+  get socketEndpoint(): string | null { return this.endpoint; }
+
   async start(): Promise<string> {
     if (this.starting || this.server || this.windows || this.closed) throw new Error("Agent control is already started or closed.");
     this.starting = true;

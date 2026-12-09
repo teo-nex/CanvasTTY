@@ -2187,7 +2187,8 @@ export class TerminalManager {
   }
 
   /** Wraps a planned launch in the isolation layer (throws when the layer cannot start: the launch is refused). */
-  private wrapIsolated(id: string, provider: ProviderId, profile: LaunchProfile, planned: { command: string; args: string[] | string; cwd: string; env: Record<string, string> }): { command: string; args: string[]; env: Record<string, string> } {
+  private wrapIsolated(id: string, provider: ProviderId, profile: LaunchProfile,
+    issued: PlannedSpawn, planned: Pick<PlannedSpawn, "command" | "args" | "cwd" | "env"> = issued): { command: string; args: string[]; env: Record<string, string> } {
     if (!this.isolation) throw new LaunchRefusal("agent isolation is not configured; the agent was not started without it.");
     if (typeof planned.args === "string") throw new LaunchRefusal("a Windows batch launcher cannot run inside agent isolation.");
     const grant = controlGrantFolder(planned.env);
@@ -2199,6 +2200,9 @@ export class TerminalManager {
       args: planned.args,
       env: planned.env,
       profile,
+      gatewaySockets: [issued.agentBrowser?.environment[AGENT_BROWSER_ENV.address],
+        issued.agentRuntime?.environment[AGENT_RUNTIME_ENV.address], issued.agentOrchestration?.environment[ORCHESTRATION_ENV.address],
+        ...(grant ? [this.controlConnection?.socketEndpoint?.()] : [])].filter((path): path is string => !!path && path.startsWith("/")),
       ...(grant ? { grantedPrivate: [grant] } : {})
     });
     this.releaseIsolation(id);
@@ -2630,7 +2634,7 @@ export class TerminalManager {
     }
     if (decision.apply) {
       try {
-        spawn = { ...this.wrapIsolated(id, metadata.provider, decision.profile, spawn), cwd: spawn.cwd };
+        spawn = { ...this.wrapIsolated(id, metadata.provider, decision.profile, planned, spawn), cwd: spawn.cwd };
       } catch (error) {
         abandon();
         return refuse(error instanceof Error ? error.message : String(error));

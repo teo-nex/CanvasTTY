@@ -53,6 +53,8 @@ export interface ControlConnection {
   connectionPath: string;
   /** Absolute path of the CLI script that reads that descriptor. */
   cliPath: string;
+  /** The gateway's current endpoint for OS isolation; it is not read from a card's environment. */
+  socketEndpoint?: () => string | null;
   /**
    * A private connection for one orchestrator session (AgentControlGateway.grantSession): what the session gets
    * instead of the app-wide descriptor. Null: the session gets none.
